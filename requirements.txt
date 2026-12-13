@@ -1,0 +1,11 @@
+# Runtime dependencies actually imported by src/. Pins are lower bounds verified with the versions in CI notes.
+fastapi>=0.115.0
+uvicorn>=0.32.0
+pydantic>=2.9.0
+pydantic-settings>=2.5.0
+python-dotenv>=1.0.1
+langgraph>=1.0.0
+langchain-core>=1.0.0
+langchain-openai>=1.0.0
+structlog>=24.4.0
+sqlite-vec==0.1.9

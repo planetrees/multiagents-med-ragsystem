@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title desc">
+  <title id="title">MedWeave · 医衡</title>
+  <desc id="desc">Clinical workflows, evidence retrieval and evaluation</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".25">
+      <stop stop-color="#092b32"/><stop offset="1" stop-color="#105556"/>
+    </linearGradient>
+    <pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="13" cy="13" r="1" fill="#9af2dd" opacity=".25"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="300" rx="22" fill="url(#bg)"/>
+  <rect x="636" width="564" height="300" rx="22" fill="url(#grid)"/>
+  <g fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(63 69) scale(1.7)">
+      <path d="M5 37V11L24 31 43 11V37" stroke="#80ebcb"/>
+      <path d="M5 24H15L24 14 33 24H43" stroke="#fff"/>
+    </g>
+    <path d="M680 74H760C835 74 840 226 918 226H1124" stroke="#80ebcb"/>
+    <path d="M680 226H760C835 226 840 74 918 74H1124" stroke="#ecfffa"/>
+    <path d="M720 150H972L998 110 1032 193 1059 150H1160" stroke="#e2b472"/>
+    <g stroke="#80ebcb" fill="#0f5050">
+      <circle cx="760" cy="74" r="10"/><circle cx="918" cy="226" r="10"/>
+      <circle cx="918" cy="74" r="10"/><circle cx="760" cy="226" r="10"/>
+    </g>
+  </g>
+  <g font-family="Segoe UI,Arial,sans-serif" fill="#fff">
+    <text x="162" y="132" font-size="70" font-weight="700" letter-spacing="-2">MedWeave</text>
+    <text x="70" y="188" font-size="25" fill="#dbf6f1">Clinical workflows &amp; evidence retrieval</text>
+    <text x="71" y="241" font-size="16" fill="#87e4cc" letter-spacing="3">WEAVEFLOW  /  WEAVESEARCH  /  WEAVEBENCH</text>
+  </g>
+</svg>

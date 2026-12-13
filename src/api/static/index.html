@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MedWeave 医衡 · 医学知识与病历复核工作台</title>
+<meta name="theme-color" content="#0b3037">
+<style>
+  :root { --bg:#f1f6f5; --card:#fff; --bd:#dce7e6; --fg:#18393e; --mut:#526c70; --pri:#086c64;
+          --ok:#16a34a; --warn:#d97706; --bad:#dc2626; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--fg); }
+  header { background:#0b3037; color:#fff; padding:18px max(5vw,calc(50vw - 640px)); display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:21px; margin:0; letter-spacing:.02em; }
+  header p { margin:0; color:#b7d7d5; font-size:12px; }
+  header a { color:#a2f4e1; font-size:13px; text-decoration:none; }
+  header a:hover { text-decoration:underline; }
+  .notice { color:#536e6e; font-size:13px; margin:22px auto 0; width:min(90%,1280px); }
+  .eyebrow { color:var(--pri); font:600 11px/2 monospace; letter-spacing:.13em; text-transform:uppercase; }
+  .dot { width:9px; height:9px; border-radius:50%; background:#9ca3af; display:inline-block; margin-right:6px; }
+  .dot.ok { background:#22c55e; } .dot.bad { background:#ef4444; }
+  main { display:grid; grid-template-columns:390px minmax(0,1fr); gap:22px; width:min(90%,1280px); margin:18px auto 40px; align-items:start; }
+  main > * { min-width:0; overflow-wrap:anywhere; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:16px; padding:20px; box-shadow:0 6px 22px #123e4506; }
+  .card h2 { font-size:17px; margin:0 0 12px; }
+  .card .hint:last-child { margin-bottom:0; }
+  :focus-visible { outline:3px solid #28a696; outline-offset:2px; }
+  textarea, input { width:100%; border:1px solid var(--bd); border-radius:6px; padding:8px; font:inherit; }
+  textarea { height:200px; resize:vertical; }
+  button { background:var(--pri); color:#fff; border:0; border-radius:6px; padding:8px 14px; font:inherit; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:wait; }
+  button.ghost { background:#e8f5f1; color:var(--pri); padding:6px 10px; font-size:12px; margin:0 6px 6px 0; }
+  button:hover:not(:disabled) { filter:brightness(.94); }
+  .answer { padding:18px; background:#eff9f5; border-left:3px solid #239688; white-space:pre-wrap; font-size:16px; }
+  .welcome { padding:clamp(12px,4vw,48px); background:radial-gradient(ellipse at top right,#d5f5eb,transparent 65%); border-radius:14px; }
+  .welcome h2 { font-size:clamp(22px,3vw,32px); line-height:1.35; margin:20px 0; }
+  .welcome p { color:var(--mut); margin:0 0 22px; }
+  .welcome .item { background:#ffffffcc; padding:14px; }
+  .welcome b { display:block; color:var(--pri); }
+  .row { display:flex; gap:8px; align-items:center; margin-top:8px; }
+  .row input { flex:1; min-width:0; }
+  button { white-space:nowrap; }
+  .hint { color:var(--mut); font-size:12px; }
+  .tabs { display:flex; gap:4px; border-bottom:1px solid var(--bd); margin-bottom:12px; flex-wrap:wrap; position:sticky; top:0; background:var(--card); z-index:5; padding-top:4px; }
+  .tab { background:transparent; padding:8px 10px; cursor:pointer; border-radius:0; border-bottom:2px solid transparent; color:var(--mut); }
+  .tab.active { color:var(--pri); border-color:var(--pri); font-weight:600; }
+  .pane { display:none; } .pane.active { display:block; }
+  .stat { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:10px; margin-bottom:12px; }
+  .stat > div { border:1px solid var(--bd); border-radius:8px; padding:10px 12px; }
+  .stat small { color:var(--mut); display:block; }
+  .stat b { font-size:16px; }
+  .badge { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; margin:0 4px 4px 0; background:#e5e7eb; }
+  .badge.ok { background:#dcfce7; color:#166534; } .badge.bad { background:#fee2e2; color:#991b1b; }
+  .badge.warn { background:#fef3c7; color:#92400e; } .badge.pri { background:#dbeafe; color:#1e40af; }
+  .kv { display:grid; grid-template-columns:130px 1fr; gap:4px 12px; margin-bottom:8px; }
+  .kv > div:nth-child(odd) { color:var(--mut); }
+  .sub { font-weight:600; margin:14px 0 6px; }
+  .item { border:1px solid var(--bd); border-radius:8px; padding:10px 12px; margin-bottom:8px; }
+  .bar { height:6px; background:#e5e7eb; border-radius:3px; overflow:hidden; margin-top:4px; width:160px; display:inline-block; vertical-align:middle; }
+  .bar > i { display:block; height:100%; background:var(--pri); }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--bd); vertical-align:top; }
+  pre { background:#0f172a; color:#e2e8f0; padding:12px; border-radius:8px; overflow:auto; max-height:560px; font-size:12px; }
+  .err { background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:10px 12px; border-radius:8px; margin-bottom:10px; white-space:pre-wrap; }
+  .empty { color:var(--mut); padding:30px; text-align:center; }
+  .modes { display:flex; gap:4px; margin-bottom:14px; padding:4px; background:#e1edeb; border-radius:10px; }
+  .modes button.ghost { flex:1; margin:0; background:transparent; color:#345655; font-size:14px; padding:9px 4px; }
+  .modes button.on { background:var(--pri); color:#fff; }
+  .imgrow { display:flex; gap:8px; flex-wrap:wrap; }
+  .thumb { width:120px; border:1px solid var(--bd); border-radius:6px; background:#0f172a; }
+  .spin { display:inline-block; width:12px; height:12px; border:2px solid #fff; border-top-color:transparent; border-radius:50%; animation:r .8s linear infinite; vertical-align:-2px; margin-right:6px; }
+  @keyframes r { to { transform:rotate(360deg); } }
+  @media(max-width:960px) {
+    main { grid-template-columns:minmax(0,1fr); }
+    header { gap:10px; }
+    .card { padding:14px; }
+    .kv { grid-template-columns:90px minmax(0,1fr); }
+    .bar { max-width:55%; }
+    table { display:block; overflow:auto; }
+    .row { flex-wrap:wrap; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <svg width="44" height="44" viewBox="0 0 48 48" fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M5 37V11L24 31 43 11V37" stroke="#80ebcb"/>
+    <path d="M5 24H15L24 14 33 24H43" stroke="#fff"/>
+  </svg>
+  <div>
+    <h1>MedWeave · 医衡</h1>
+    <p>医学知识与病历复核工作台</p>
+  </div>
+  <span style="flex:1"></span>
+  <span><span id="dot" class="dot"></span><span id="healthTxt">检测中…</span></span>
+  <a href="/docs" target="_blank" rel="noopener">API 文档 ↗</a>
+</header>
+<div class="notice"><b>研究演示</b>　仅使用合成示例，请勿输入真实患者信息。输出不构成诊疗建议。</div>
+<main>
+  <!-- 左侧：输入 -->
+  <section>
+    <div class="modes">
+      <button class="ghost on" id="tabKg" type="button">知识检索</button>
+      <button class="ghost" id="tabClin" type="button">病历复核</button>
+      <button class="ghost" id="tabImg" type="button">影像路由</button>
+    </div>
+
+    <div class="card" id="panelKg">
+      <div class="eyebrow">WeaveSearch · Evidence</div>
+      <h2><label for="kgq">医学知识检索</label></h2>
+      <div id="kgSamples"></div>
+      <textarea id="kgq" style="height:88px" placeholder="例如：肺炎有哪些症状"></textarea>
+      <div class="row">
+        <button id="kggo" type="button">检索答案</button>
+        <button id="rankgo" type="button" class="ghost" style="margin:0">症状反查</button>
+        <span id="kgMeta" class="hint"></span>
+      </div>
+      <p class="hint">以上两项为离线词法检索。反查可输入「发热、咳嗽、胸痛」。</p>
+      <div class="row">
+        <button id="densego" type="button">向量混检</button>
+        <button id="raggo" type="button">RAG 问答</button>
+        <button id="agentgo" type="button">工具问答</button>
+      </div>
+      <p class="hint">向量混检需先建索引。两种问答会将问题及证据发给配置的模型，可能计费。工具问答可试「J18.9 是什么编码？」</p>
+    </div>
+
+    <div class="card" id="panelImg" style="display:none">
+      <h2>影像模态路由</h2>
+      <p class="hint">仅用像素特征区分模拟影像类型，不识别疾病。请选择内置样例或合成 PNG。</p>
+      <div id="imgSamples" class="imgrow"></div>
+      <div class="row">
+        <input id="imgFile" type="file" accept="image/png">
+      </div>
+      <textarea id="imgq" style="height:72px;margin-top:8px" placeholder="可选：附带问题，例如「肺炎有哪些症状」"></textarea>
+      <div class="row"><button id="imggo" type="button">上传并分诊</button></div>
+    </div>
+
+    <div class="card" id="panelClin" style="display:none">
+      <div class="eyebrow">WeaveFlow · LLM</div>
+      <h2><label for="desc">合成病例</label></h2>
+      <div id="samples"></div>
+      <textarea id="desc" placeholder="粘贴自由文本病历（至少 10 个字符）…"></textarea>
+      <div class="row">
+        <button id="go">分析病例</button>
+        <span id="elapsed" class="hint"></span>
+      </div>
+      <p class="hint">分析会将文本发送至服务端配置的模型提供方，可能产生费用。请仅使用虚构病例。</p>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>ICD-10 检索</h2>
+      <div class="row" style="margin-top:0"><input id="icdq" placeholder="英文关键词，如 pneumonia / diabetes"><button id="icdgo">搜索</button></div>
+      <div id="icdout" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>药物相互作用（DDI）</h2>
+      <input id="ddinew" placeholder="新处方药，逗号分隔：warfarin">
+      <input id="ddicur" placeholder="当前用药，逗号分隔：aspirin" style="margin-top:6px">
+      <div class="row"><button id="ddigo">检查</button></div>
+      <div id="ddiout" style="margin-top:10px"></div>
+    </div>
+    <details class="card" style="margin-top:16px">
+      <summary>服务访问设置</summary>
+      <p class="hint">仅当后端启用鉴权时填写本服务的 X-API-Key。请勿填写模型供应商密钥。</p>
+      <input id="access" type="password" autocomplete="off" aria-label="服务访问密钥" placeholder="X-API-Key · 仅本页使用">
+    </details>
+  </section>
+
+  <!-- 右侧：结果 -->
+  <section class="card" aria-live="polite">
+    <div class="tabs" id="tabs"></div>
+    <div id="panes">
+      <div class="welcome">
+        <div class="eyebrow">MedWeave / Workspace</div>
+        <h2>从一条问题，追溯到原始证据。</h2>
+        <p>选择示例即可体验离线知识检索。配置模型后，可在两种问答模式下核对引用或工具调用。</p>
+        <div class="item"><b>01　检索答案</b>查看疾病字段、来源记录与索引版本。</div>
+        <div class="item"><b>02　症状反查</b>比较文本匹配与症状重合两路排名。</div>
+        <div class="item"><b>03　病历复核</b>配置模型后，查看诊断依据、用药冲突和编码校验结果。</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const API = "/api/v1";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const arr = v => Array.isArray(v) ? v : [];
+
+const SAMPLES = {
+  "肺炎+糖尿病": "45-year-old male presenting with fever (39.2°C) for 3 days, productive cough with yellow sputum, and right-sided chest pain. History of type 2 diabetes and hypertension. Current medications: metformin 500mg BID, lisinopril 10mg daily. Allergies: penicillin (rash). Labs: WBC 15,000/μL, CRP 85 mg/L, chest X-ray shows right lower lobe infiltrate.",
+  "胸痛(ACS 疑似)": "62-year-old female with sudden substernal chest pressure radiating to left arm for 40 minutes, with diaphoresis and nausea. History of hypertension and hyperlipidemia. Current medications: atorvastatin 40mg daily, aspirin 81mg daily, warfarin 5mg daily. BP 150/95, HR 102, SpO2 96%. ECG shows ST depression in V4-V6, troponin I elevated.",
+  "中文病例": "患者张某，女，58岁，反复上腹痛3个月，餐后加重，伴反酸、嗳气，近一周黑便。既往高血压病史，长期服用布洛芬缓解关节痛。无药物过敏史。查体：上腹部轻压痛，血红蛋白 92 g/L。"
+};
+$("samples").innerHTML = Object.keys(SAMPLES).map(k => `<button class="ghost" data-k="${esc(k)}">${esc(k)}</button>`).join("");
+$("samples").onclick = e => { const k = e.target.dataset.k; if (k) $("desc").value = SAMPLES[k]; };
+$("desc").value = SAMPLES["肺炎+糖尿病"];
+
+const KG_SAMPLES = {
+  "肺炎症状": "肺炎有哪些症状",
+  "糖尿病检查": "糖尿病要做什么检查",
+  "高血压科室": "高血压看什么科",
+  "多症状反查": "发热、咳嗽、胸痛"
+};
+$("kgSamples").innerHTML = Object.keys(KG_SAMPLES).map(k => `<button class="ghost" type="button" data-q="${esc(KG_SAMPLES[k])}">${esc(k)}</button>`).join("");
+$("kgq").value = KG_SAMPLES["肺炎症状"];
+$("kgSamples").onclick = e => { const q = e.target.dataset.q; if (q) $("kgq").value = q; };
+
+const IMG_SAMPLES = [
+  ["chest_xray", "胸片样例"],
+  ["brain_mri", "颅脑 MRI"],
+  ["skin_lesion", "皮肤样例"],
+  ["ambiguous", "低置信度"]
+];
+$("imgSamples").innerHTML = IMG_SAMPLES.map(([id, label]) =>
+  `<button class="ghost" type="button" data-img="${id}">${esc(label)}</button>`).join("");
+
+function showMode(name) {
+  for (const [id, panel] of [["tabKg","panelKg"],["tabImg","panelImg"],["tabClin","panelClin"]]) {
+    $(panel).style.display = id === name ? "" : "none";
+    $(id).classList.toggle("on", id === name);
+    $(id).setAttribute("aria-pressed", String(id === name));
+  }
+}
+$("tabKg").onclick = () => showMode("tabKg");
+$("tabImg").onclick = () => showMode("tabImg");
+$("tabClin").onclick = () => showMode("tabClin");
+showMode("tabKg");
+
+const citation = e => e?.source ? `<div class="hint">${esc(e.disease)} · ${esc(e.source)} : ${esc(e.line)}</div>` : "";
+function renderKnowledge(j) {
+  const ent = j.entity;
+  const hits = arr(j.hits).map(h => `<div class="item"><b>${esc(h.relation)}</b>
+    ${h.found ? "" : "<span class='badge warn'>图谱无此项</span>"}
+    <div>${esc(h.value || arr(h.values).join("、") || "—")}</div>${arr(h.evidence).map(citation).join("")}</div>`).join("");
+  return `<div class="stat">
+    <div><small>离线知识库</small><b>${esc(j.disease_count ?? "—")} 种疾病</b><div class="hint">索引 ${esc(j.index_version)}</div></div>
+    <div><small>命中实体</small><b>${ent ? esc(ent.type + " · " + ent.name) : "—"}</b><div class="hint">${esc(arr(j.intents).join("、"))}</div></div>
+  </div>
+  <div class="sub">${j.answerable === false ? "未能回答 · " + esc(j.refusal_reason) : "回答"}</div><div class="answer">${esc(j.answer)}</div>
+  <div class="sub">命中字段</div>${hits || "<span class='hint'>无</span>"}
+  <p class="hint">${esc(j.disclaimer || "")}</p>`;
+}
+function renderImage(j) {
+  const im = j.image || {};
+  const src = im.sample_id ? `/samples/${esc(im.sample_id)}.png` : "";
+  return `<div class="stat">
+    <div><small>模态</small><b>${esc(im.modality)}</b><div class="hint">置信 ${(im.confidence*100).toFixed(0)}% · ${esc(im.router)}</div></div>
+    <div><small>诊断模型</small><b>未接入</b><div class="hint">${esc(im.vision_weights)} / 脑肿瘤 ${esc(im.brain_tumor_model)}</div></div>
+    <div><small>交接</small><b>${im.handoff ? esc(im.handoff) : "留在影像通道"}</b><div class="hint">${esc(im.note)}</div></div>
+  </div>
+  ${src ? `<img class="thumb" alt="${esc(im.sample_id)}" src="${src}">` : ""}
+  ${j.knowledge ? `<div class="sub">附带的图谱回答</div>${renderKnowledge(j.knowledge)}` : ""}
+  <p class="hint">${esc(j.disclaimer || "")}</p>`;
+}
+function showPlain(html) {
+  $("tabs").innerHTML = "";
+  $("panes").innerHTML = html;
+}
+
+function renderGenerated(j) {
+  const tools = arr(j.tools).map(t => `${t.name} · ${t.hits} 条`);
+  return `<div class="eyebrow">WeaveSearch / ${esc(j.mode)} · ${esc(j.trace?.llm?.calls)} 次模型调用</div>
+    <h2>${j.answerable ? "证据问答" : "未生成回答"}</h2>
+    <div class="answer">${esc(j.answer)}</div><p class="hint">${esc(j.refusal_reason || j.disclaimer)}</p>
+    ${tools.length ? `<div class="sub">已执行工具</div>${badges(tools,"pri")}` : ""}
+    ${arr(j.citations).map(c => `<div class="item"><b>[${esc(c.id)}] ${esc(c.source.source)}</b>
+      <div class="hint">${esc([c.source.line && `行 ${c.source.line}`,c.index_version,c.source.code,c.source.drug_a,c.source.drug_b,c.embedding,c.reranker].filter(Boolean).join(" · "))}</div>
+      ${esc(c.text)}</div>`).join("")}`;
+}
+async function search(mode) {
+  const query = $("kgq").value.trim();
+  const buttons = ["kggo","rankgo","densego","raggo","agentgo"].map($);
+  buttons.forEach(b => b.disabled = true);
+  showPlain("<div class='empty'>正在查询…</div>");
+  try {
+    if (mode === "knowledge") return showPlain(renderKnowledge(await post("/qa/knowledge", {question:query})));
+    if (mode === "direct" || mode === "agent") return showPlain(renderGenerated(await post("/qa/rag", {question:query,mode})));
+    const j = await post("/qa/retrieve", {query,mode});
+    const items = arr(j.candidates).map((c,i) => `<div class="item">
+      <b>${i+1} · ${esc(c.disease)}</b> ${badges(c.matched_symptoms,"pri")}
+      <div>BM25 ${esc(c.bm25_rank ?? c.ranks?.bm25 ?? "—")}　症状 ${esc(c.overlap_rank ?? c.ranks?.symptom ?? "—")}　RRF ${esc(c.score ?? c.rrf)}</div>
+      ${c.ranks ? `<div>向量排名 ${esc(c.ranks.vector ?? "—")}　重排分 ${esc(c.rerank_score ?? "未启用")}</div>${esc(c.text)}` : ""}
+      ${citation(c.evidence)}</div>`).join("");
+    showPlain(`<div class="eyebrow">WeaveSearch / ${esc(j.mode)} · ${esc(j.index_version)}</div>
+      <div class="hint">${esc([j.embedding,j.reranker].filter(Boolean).join(" · "))}</div>
+      <h2>${esc(query)}</h2><p class="hint">${esc(j.disclaimer)}</p>${items || "暂无匹配，请尝试其他症状词。"}`);
+  } catch (e) {
+    showPlain(`<div class="err">${esc(e.message)}</div>`);
+  } finally { buttons.forEach(b => b.disabled = false); }
+}
+$("kggo").onclick = () => search("knowledge");
+$("rankgo").onclick = () => search("rrf");
+$("densego").onclick = () => search("hybrid");
+$("raggo").onclick = () => search("direct");
+$("agentgo").onclick = () => search("agent");
+$("imgSamples").onclick = async e => {
+  const id = e.target.dataset.img;
+  if (!id) return;
+  try {
+    showPlain(renderImage(await post("/qa/image/sample", { sample_id: id, question: $("imgq").value })));
+  } catch (err) { showPlain(`<div class="err">${esc(err.message)}</div>`); }
+};
+function bufToB64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+$("imggo").onclick = async () => {
+  const file = $("imgFile").files[0];
+  if (!file) { showPlain("<div class='err'>先选一张 PNG，或点上面的样例。</div>"); return; }
+  try {
+    showPlain(renderImage(await post("/qa/image", {
+      filename: file.name,
+      question: $("imgq").value || "",
+      image_base64: bufToB64(await file.arrayBuffer()),
+    })));
+  } catch (err) { showPlain(`<div class="err">${esc(err.message)}</div>`); }
+};
+fetch(API + "/qa/status").then(r => r.json()).then(j => {
+  $("kgMeta").textContent = j.kg_ready ? `已索引 ${j.disease_count} 种疾病` : "图谱未就绪";
+}).catch(() => { $("kgMeta").textContent = "状态不可用"; });
+
+// ---- health ----
+fetch("/health").then(r => r.json()).then(j => {
+  $("dot").className = "dot ok"; $("healthTxt").textContent = `API 在线 · v${j.version}`;
+}).catch(() => { $("dot").className = "dot bad"; $("healthTxt").textContent = "后端不可达"; });
+
+// ---- render helpers ----
+const kv = (k, v) => `<div>${esc(k)}</div><div>${v === "" || v == null ? "<span class='hint'>—</span>" : v}</div>`;
+const badges = (l, cls="") => arr(l).map(x => `<span class="badge ${cls}">${esc(typeof x === "object" ? JSON.stringify(x) : x)}</span>`).join("") || "<span class='hint'>—</span>";
+const conf = c => c == null ? "" : `<span class="bar"><i style="width:${Math.round(c*100)}%"></i></span> ${(c*100).toFixed(0)}%`;
+const ul = l => arr(l).length ? "<ul>" + arr(l).map(x => `<li>${esc(x)}</li>`).join("") + "</ul>" : "<span class='hint'>—</span>";
+const sev = s => ({contraindicated:"bad", major:"bad", moderate:"warn", minor:"ok", none:"ok"}[String(s).toLowerCase()] || "");
+
+function renderPatient(p) {
+  if (!p) return nodata();
+  const vs = p.vital_signs || {};
+  const vsTxt = Object.entries(vs).filter(([,v]) => v != null).map(([k,v]) => `${k}: ${v}`);
+  return `<div class="kv">
+    ${kv("姓名 / 年龄 / 性别", esc(`${p.name ?? "?"} / ${p.age ?? "?"} / ${p.gender ?? "?"}`))}
+    ${kv("主诉", esc(p.chief_complaint))}
+    ${kv("症状", badges(arr(p.symptoms).map(s => s.name + (s.duration_days ? `(${s.duration_days}天)` : "")), "pri"))}
+    ${kv("既往史", badges(p.medical_history))}
+    ${kv("家族史", badges(p.family_history))}
+    ${kv("过敏", badges(arr(p.allergies).map(a => a.substance + (a.reaction ? `→${a.reaction}` : "")), "bad"))}
+    ${kv("当前用药", badges(arr(p.current_medications).map(m => [m.name, m.dosage, m.frequency].filter(Boolean).join(" "))))}
+    ${kv("生命体征", badges(vsTxt))}
+  </div>
+  <div class="sub">检验结果</div>
+  ${arr(p.lab_results).length ? `<table><tr><th>项目</th><th>值</th><th>参考</th><th></th></tr>` +
+    p.lab_results.map(l => `<tr><td>${esc(l.test_name)}</td><td>${esc(l.value)} ${esc(l.unit)}</td><td>${esc(l.reference_range)}</td><td>${l.is_abnormal ? "<span class='badge bad'>异常</span>" : ""}</td></tr>`).join("") + "</table>" : "<span class='hint'>—</span>"}`;
+}
+
+function cand(c, primary) {
+  return `<div class="item"><b>${esc(c.disease_name)}</b> ${primary ? "<span class='badge pri'>主诊断</span>" : ""}
+    ${c.icd10_hint ? `<span class="badge">${esc(c.icd10_hint)}</span>` : ""}<br>${conf(c.confidence)}
+    <div class="sub">依据</div>${ul(c.evidence)}
+    ${c.reasoning ? `<div class="sub">推理</div><div>${esc(c.reasoning)}</div>` : ""}</div>`;
+}
+function renderDiagnosis(d) {
+  if (!d) return nodata();
+  return `${d.primary_diagnosis ? cand(d.primary_diagnosis, true) : ""}
+    <div class="sub">待补充信息</div>${badges(d.info_gaps, "warn")}
+    <div class="sub">离线候选</div>${badges(arr(d.knowledge_graph_hits).map(h => h.disease))}
+    <div class="sub">鉴别诊断</div>${arr(d.differential_list).map(c => cand(c, false)).join("") || "<span class='hint'>—</span>"}
+    <div class="sub">建议检查</div>${badges(d.recommended_tests)}
+    <div class="sub">临床备注</div><div>${esc(d.clinical_notes) || "<span class='hint'>—</span>"}</div>
+    <div class="sub">知识来源</div>${badges(d.knowledge_sources)}`;
+}
+
+function renderTreatment(t) {
+  if (!t) return nodata();
+  const s = t.safety_review;
+  return `${s ? `<div class="item"><b>规则复核 · ${esc(s.status)}</b>　重规划 ${esc(s.replans ?? 0)} 次
+    <div class="hint">未命中规则不代表用药安全。</div>
+    ${badges([...arr(s.ddi_findings),...arr(s.allergy_findings)], "warn")}</div>` : ""}
+    <div class="kv">${kv("针对诊断", esc(t.diagnosis_addressed))}${kv("随访计划", esc(t.follow_up_plan))}</div>
+    ${arr(t.warnings).length ? `<div class="err">⚠ ${arr(t.warnings).map(esc).join("<br>⚠ ")}</div>` : ""}
+    <div class="sub">药物</div>
+    ${arr(t.medications).length ? `<table><tr><th>药物</th><th>剂量</th><th>途径/频次</th><th>疗程</th><th>禁忌</th></tr>` +
+      t.medications.map(m => `<tr><td><b>${esc(m.drug_name)}</b><br><span class="hint">${esc(m.generic_name)}</span></td><td>${esc(m.dosage)}</td><td>${esc(m.route)} / ${esc(m.frequency)}</td><td>${esc(m.duration)}</td><td>${badges(m.contraindications, "warn")}</td></tr>`).join("") + "</table>" : "<span class='hint'>—</span>"}
+    <div class="sub">药物相互作用</div>
+    ${arr(t.drug_interactions).map(i => `<div class="item"><span class="badge ${sev(i.severity)}">${esc(i.severity)}</span> <b>${esc(i.drug_a)} + ${esc(i.drug_b)}</b><br>${esc(i.description)}<br><span class="hint">建议：${esc(i.recommendation)}</span></div>`).join("") || "<span class='hint'>无</span>"}
+    <div class="sub">非药物治疗</div>${ul(t.non_drug_treatments)}
+    <div class="sub">生活方式</div>${ul(t.lifestyle_recommendations)}
+    <div class="sub">证据引用</div>${ul(t.evidence_references)}`;
+}
+
+function renderCoding(c) {
+  if (!c) return nodata();
+  const code = x => `<tr><td><b>${esc(x.code)}</b></td><td>${esc(x.description)}</td><td>${esc(x.category)}</td><td>${conf(x.confidence)}</td></tr>`;
+  const g = c.drg_group;
+  return `${c.validation ? `<div class="item"><b>编码校验 · ${esc(c.validation.status)}</b>${ul(c.validation.issues)}</div>` : ""}
+    <div class="sub" style="margin-top:0">主要编码 ${c.coding_confidence != null ? "· 整体置信 " + (c.coding_confidence*100).toFixed(0) + "%" : ""}</div>
+    <table><tr><th>ICD-10</th><th>描述</th><th>类别</th><th>置信度</th></tr>${c.primary_icd10 ? code(c.primary_icd10) : ""}${arr(c.secondary_icd10_codes).map(code).join("")}</table>
+    <div class="sub">DRG 分组</div>
+    ${g ? `<div class="kv">${kv("DRG", esc(g.drg_code))}${kv("描述", esc(g.description))}${kv("权重", esc(g.weight))}${kv("平均住院日", esc(g.mean_los))}</div>` : "<span class='hint'>—</span>"}
+    <div class="sub">编码说明</div><div>${esc(c.coding_notes) || "<span class='hint'>—</span>"}</div>`;
+}
+
+function renderAudit(a) {
+  if (!a) return nodata();
+  return `<div class="kv">
+    ${kv("风险等级", `<span class="badge ${{low:"ok",medium:"warn",high:"bad"}[a.overall_risk_level] || ""}">${esc(a.overall_risk_level)}</span>`)}
+    ${kv("发现的 PHI 类型", badges(a.phi_fields_found, "warn"))}
+  </div>
+  <p class="hint">仅演示正则扫描与流程留痕，不提供合规认证或可靠脱敏。</p>
+  <div class="sub">审计轨迹</div>
+  <table><tr><th>时间</th><th>动作</th><th>详情</th></tr>${arr(a.audit_trail).map(r => `<tr><td>${esc(r.timestamp)}</td><td>${esc(r.action)}</td><td>${esc(r.detail)}</td></tr>`).join("")}</table>
+  <div class="sub">建议</div>${ul(a.recommendations)}`;
+}
+function renderOverview(res) {
+  const d = res.diagnosis || {}, p = d.primary_diagnosis, c = res.coding_result, t = res.treatment_plan;
+  const card = (k, v, sub) => `<div><small>${esc(k)}</small><b>${v}</b>${sub ? `<div class="hint">${sub}</div>` : ""}</div>`;
+  const steps = [["接诊", res.patient_info], ["诊断", res.diagnosis], ["治疗", res.treatment_plan], ["编码", res.coding_result], ["审计", res.audit_result]];
+  return `${res.status === "awaiting_review" ? `<div class="err"><b>等待人工复核 · 流程已暂停</b>
+    <p>请在 API 文档中使用下方任务 ID 查看并处理复核请求。仅明确批准后才会继续编码。</p>
+    <code>${esc(res.review_id)}</code></div>` : ""}
+    <div class="stat">
+    ${card("主诊断", p ? esc(p.disease_name) : "—", p ? conf(p.confidence) : "")}
+    ${card("ICD-10 / DRG", c && c.primary_icd10 ? esc(c.primary_icd10.code) + (c.drg_group ? " / DRG " + esc(c.drg_group.drg_code) : "") : "—", c ? esc(c.primary_icd10 && c.primary_icd10.description) : "")}
+    ${card("用药复核", esc(t?.safety_review?.status ?? "—"), "仅覆盖演示规则")}
+    ${card("编码校验", esc(c?.validation?.status ?? "—"), "仅覆盖本地码表")}
+    ${card("模型调用", esc(res.trace?.llm?.calls ?? "—"), `请求耗时 ${esc(res.trace?.total_ms ?? "—")} ms`)}
+  </div>
+  <div class="sub" style="margin-top:0">各 Agent 输出状态</div>
+  ${steps.map(([n, v]) => `<span class="badge ${v ? "ok" : "bad"}">${n} ${v ? "✓" : "✗ 无输出"}</span>`).join("")}
+  ${p ? `<div class="sub">需要进一步检查</div>${badges(d.recommended_tests)}` : ""}
+  <p class="hint" style="margin-top:14px">⚠ 辅助决策演示，输出由 LLM 生成，不构成医疗建议，也不替代医生判断。</p>`;
+}
+const nodata = () => `<div class="empty">该 Agent 无输出（可能上游失败，见"错误"）。</div>`;
+
+// ---- tabs ----
+function show(res) {
+  const tabs = [
+    ["ov", "概览", renderOverview(res)],
+    ["patient", "① 接诊", renderPatient(res.patient_info)],
+    ["diag", "② 诊断", renderDiagnosis(res.diagnosis)],
+    ["treat", "③ 治疗", renderTreatment(res.treatment_plan)],
+    ["code", "④ 编码", renderCoding(res.coding_result)],
+    ["audit", "⑤ 审计", renderAudit(res.audit_result)],
+    ["raw", "原始 JSON", `<pre>${esc(JSON.stringify(res, null, 2))}</pre>`],
+  ];
+  const errs = arr(res.errors);
+  $("tabs").innerHTML = tabs.map((t, i) => `<button class="tab ${i ? "" : "active"}" data-t="${t[0]}">${t[1]}</button>`).join("");
+  $("panes").innerHTML =
+    (errs.length ? `<div class="err"><b>流水线错误 (${errs.length})：</b>\n${errs.map(esc).join("\n")}</div>` : "") +
+    tabs.map((t, i) => `<div class="pane ${i ? "" : "active"}" id="p-${t[0]}">${t[2]}</div>`).join("");
+  $("tabs").onclick = e => {
+    const t = e.target.dataset.t; if (!t) return;
+    document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x.dataset.t === t));
+    document.querySelectorAll(".pane").forEach(x => x.classList.toggle("active", x.id === "p-" + t));
+  };
+}
+
+// ---- actions ----
+async function post(path, body) {
+  const headers = {"Content-Type":"application/json"};
+  if ($("access").value.trim()) headers["X-API-Key"] = $("access").value.trim();
+  const r = await fetch(API + path, { method:"POST", headers, body:JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const d = j.detail;
+    // FastAPI 422: detail is a list of {loc, msg}; show readable text instead of raw JSON
+    const msg = typeof d === "string" ? d
+      : Array.isArray(d) ? d.map(x => `${(x.loc || []).slice(1).join(".")}: ${x.msg}`).join("\n")
+      : JSON.stringify(j) || r.statusText;
+    throw new Error(`HTTP ${r.status} · ${msg}`);
+  }
+  return j;
+}
+
+$("go").onclick = async () => {
+  const btn = $("go"), t0 = performance.now();
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span>分析中…'; $("elapsed").textContent = "";
+  try {
+    show(await post("/clinical/analyze", {patient_description:$("desc").value}));
+    $("tabs").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (e) {
+    $("tabs").innerHTML = ""; $("panes").innerHTML = `<div class="err">${esc(e.message)}</div>`;
+  } finally {
+    btn.disabled = false; btn.textContent = "分析病例";
+    $("elapsed").textContent = `耗时 ${((performance.now() - t0) / 1000).toFixed(1)}s`;
+  }
+};
+
+$("icdgo").onclick = async () => {
+  try {
+    const j = await post("/clinical/icd10/search", { query: $("icdq").value });
+    $("icdout").innerHTML = j.count ? `<table><tr><th>编码</th><th>描述</th></tr>` + j.results.map(r => `<tr><td><b>${esc(r.code)}</b></td><td>${esc(r.description)}</td></tr>`).join("") + "</table>" : "<span class='hint'>无匹配（内置演示库仅有少量英文条目，不支持中文检索）</span>";
+  } catch (e) { $("icdout").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+};
+
+const split = s => s.split(/[,，]/).map(x => x.trim()).filter(Boolean);
+$("ddigo").onclick = async () => {
+  try {
+    const j = await post("/clinical/ddi/check", { new_drugs: split($("ddinew").value), current_drugs: split($("ddicur").value) });
+    $("ddiout").innerHTML = (j.has_major_interaction ? "<div class='err'>存在严重/禁忌级相互作用</div>" : "") +
+      (j.interaction_count ? j.interactions.map(i => `<div class="item"><span class="badge ${sev(i.severity)}">${esc(i.severity)}</span> <b>${esc(i.drug_a)} + ${esc(i.drug_b)}</b><br>${esc(i.description)}<br><span class="hint">${esc(i.recommendation)}</span></div>`).join("") : "<span class='hint'>未发现已知相互作用（仅演示数据库子集）</span>");
+  } catch (e) { $("ddiout").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+};
+</script>
+</body>
+</html>

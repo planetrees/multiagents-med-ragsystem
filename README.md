@@ -1,0 +1,82 @@
+![MedWeave · 医衡](assets/medweave.svg)
+
+# MedWeave · 医衡
+
+**医学知识检索与病历复核工作台** · LangGraph / FastAPI / sqlite-vec / FastEmbed
+
+当模型生成的用药建议与过敏史冲突，系统应在哪里停下来？查询疾病症状时，能否指出答案来自哪条记录？MedWeave 用两条独立路径处理这两类任务，并提供可复现的离线评测。
+
+[快速体验](#快速体验) · [复核流程](#复核流程) · [离线评测](#离线评测) · [API 与配置](docs/guide.md)
+
+> 研究原型，非诊疗产品。仅使用合成数据。规则未命中不等于用药安全，候选排序不是诊断，审计结果不构成隐私合规认证。
+
+## 快速体验
+
+在本文件所在目录使用 Python 3.11 或 3.12 创建虚拟环境：
+
+```bash
+python -m venv .venv
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
+# macOS / Linux: source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+python -m src.services.rag
+python -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+```
+
+打开 [工作台](http://127.0.0.1:8000) 或 [API 文档](http://127.0.0.1:8000/docs)。无需模型密钥即可尝试：
+
+1. **检索答案**：输入「肺炎有哪些症状」，核对命中字段、源文件行号与索引版本。
+2. **症状反查**：输入「发热、咳嗽、胸痛」，比较 BM25 排名、症状重合排名和融合结果。
+3. **检查拒答**：输入「肺炎的停车费是多少」，观察无法识别查询意图时的处理。
+
+公开版仅附带 [6 条手写演示记录](data/kg_demo.jsonl)。默认 `demo` 用哈希向量和词项覆盖率重排验证流程，**不是神经语义模型**。完整病历分析、RAG 生成与工具问答需配置 OpenAI 兼容模型，问题和证据会发送给指定提供方并可能计费。影像入口只用像素规则演示模态路由。
+
+## 复核流程
+
+**WeaveFlow** 是基于 LangGraph 的工作流。模型负责抽取与生成，代码负责决定哪些结果可以继续处理。
+
+```mermaid
+flowchart LR
+    A[病历抽取] --> B[鉴别诊断]
+    B --> C[用药建议与规则校验]
+    C -->|无需阻断| D[编码与校验]
+    C -->|重规划后仍冲突| H[暂停并请求人工复核]
+    H -->|明确批准| D
+    H -->|拒绝| X[终止]
+    D --> E[审计记录]
+    A -->|失败| X
+    B -->|失败| X
+```
+
+- [流程与状态](src/graph/clinical_pipeline.py)：接诊和诊断失败时停止。诊断信息缺失时保留标注，不重复处理相同输入。
+- [规则校验](src/agents/verification.py)：复核当前用药、过敏史、药物相互作用和 ICD-10 编码。用药、编码各允许一次重规划；人工复核分支仅针对未解决的阻断性用药冲突。
+- [任务恢复](src/graph/checkpoint_sqlite.py)：可选 SQLite 检查点保留待审任务；默认内存模式，服务重启后不保留。
+
+## WeaveSearch · RAG 与 Tool Calling
+
+- **本地检索**：[词法基线](src/services/hybrid_retriever.py)无需模型。新增[向量混检](src/services/rag.py)使用 sqlite-vec 余弦检索、BM25 和症状 IDF 匹配，以 RRF 融合，再对短名单重排。
+- **直接问答**：先检索，再让模型根据证据回答。返回引用的文件名、行号和版本。无证据不生成，缺少有效引用时拒答。编号校验不能证明每个事实都正确。
+- **[工具问答](src/agents/evidence_agent.py)**：由模型选择知识检索、ICD-10 码表或药物相互作用查询。工具均只读，每请求最多 2 轮、4 次工具执行。病历工作流中的用药复核仍由代码强制执行。
+
+要启用 **BGE 中文语义检索与 Cross-Encoder 重排**，安装 `requirements-rag.txt`，在本地 `.env` 设 `RAG_BACKEND=fastembed`，再次执行 `python -m src.services.rag` 并重启服务。首次运行会下载模型，详情见[配置与 API](docs/guide.md)。原诊断节点使用独立小型症状映射，不会自动调用问答服务。
+
+## 离线评测
+
+**WeaveBench** 使用脚本化模型输出，比较仅生成、规则校验与重规划、增加人工复核三种配置。无需真实模型或医院数据。
+
+```bash
+python -m pytest tests -q
+python -m evals.clinical_eval
+```
+
+基于 [75 例故障注入报告](evals/results/clinical_eval.md)：
+
+- 28 例规则内用药冲突：16 例经重规划消除，12 例暂停等待复核；18 例无冲突对照均未误拦。
+- 12 例编码缺陷：10 例经重规划修复，2 例保留无效标记；11 例上游异常按预期终止。
+- **6 例规则库外冲突全部漏检**。上述结果衡量流程行为，不衡量诊断准确率、真实医生决策或临床获益。
+
+完整知识库的检索评测、运行配置和使用限制见[开发指南](docs/guide.md)。
+
+## 来源与许可
+
+MedWeave 是 [planetrees](https://github.com/planetrees) 基于 MIT 许可的 `medical-multi-agent-system` Python 原型二次开发的个人项目，重点改造了规则复核、人工审批、状态恢复、可追溯检索及自动化评测。保留原始 MIT 许可及版权声明。检索字段兼容 RAGQnASystem 使用的 OpenKG 数据格式，不分发完整数据集、模型权重或患者资料。
