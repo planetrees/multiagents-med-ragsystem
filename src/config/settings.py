@@ -68,6 +68,19 @@ class Settings(BaseSettings):
     context_token_budget: int = 1800
     context_item_tokens: int = 420
 
+    # SSE streaming (/qa/rag/stream). A stream holds one concurrency permit for its whole life.
+    stream_max_seconds: float = 60.0        # hard ceiling per stream; protects permits from a stalled upstream
+    stream_heartbeat_seconds: float = 10.0  # SSE comment sent when no token arrived (keeps proxies from closing)
+    stream_queue_chunks: int = 64           # bounded hand-off between the model thread and the socket
+    llm_stream_usage: bool = False          # ask the upstream for token usage in streams (provider dependent)
+
+    # Redis Streams job queue (/qa/rag/jobs + `python -m src.worker`). Needs REDIS_URL.
+    jobs_max_attempts: int = 3
+    jobs_backoff_seconds: float = 2.0       # delay before retry n = base * 2^(n-1), plus jitter
+    jobs_visibility_seconds: float = 60.0   # a delivered-but-unacked job older than this is reclaimed
+    jobs_result_ttl_seconds: int = 3600
+    jobs_max_queue: int = 200               # submit is refused (503) beyond this backlog
+
     # FHIR
     fhir_server_url: str = "http://localhost:8080/fhir"
 

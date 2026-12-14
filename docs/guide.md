@@ -76,6 +76,46 @@ CONTEXT_ITEM_TOKENS=420
 - **上下文预算**：Token 为估算值。预算不足时先保留最新历史与最相关证据，响应的 `context` 字段给出保留、截断、丢弃情况。预算越小越省，但可能丢掉目标证据。
 - **本地验证**：`MEDWEAVE_TEST_REDIS_URL=redis://127.0.0.1:6390/0 python -m pytest tests/test_redis_live.py -q`，可用 `docker run -d --name medweave-redis-test -p 6390:6379 redis:7-alpine` 启动测试实例。未设置该变量时这些用例跳过，其余用例使用 fakeredis。
 
+## SSE 流式输出与异步任务队列
+
+**流式** `POST /api/v1/qa/rag/stream`（仅直接问答，请求体同 `/qa/rag` 的 `question`、`session_id`）：
+
+```dotenv
+STREAM_MAX_SECONDS=60
+STREAM_HEARTBEAT_SECONDS=10
+STREAM_QUEUE_CHUNKS=64
+LLM_STREAM_USAGE=false
+```
+
+- **事件**：`meta`（请求编号与证据编号）、`delta`（答案文本片段）、`done`（与阻塞接口同样经 JSON 结构与引用编号校验的结果）或 `error`。`delta` 在引用校验前发出，因此是临时的：校验失败时 `done` 为拒答并带 `retract: true`，客户端应清除已显示内容。空闲时发送 `: ping` 注释。
+- **网关行为**：限流与并发许可不足时在流开始前返回 429/503。缓存命中和无证据拒答只发 `meta` 与 `done`，不占并发许可。一条流整段时间持有一个许可，客户端断开时关闭上游流并归还许可；`STREAM_MAX_SECONDS` 到时发 `error` 并结束。模型线程到事件循环之间是有界队列，客户端消费慢会让模型线程等待而不是堆积内存。
+- **限制**：不支持 `Last-Event-ID` 续传；流式路径命中缓存，但未命中时不做 single-flight，同一问题的并发流各自调用模型；上游卡在读取中时线程要等上游返回或超时才退出。`LLM_STREAM_USAGE` 让上游返回流式 Token 用量，部分兼容网关不接受该参数，默认关闭，此时流式调用的 Token 统计为 0。
+- **指标**：`rag_stream_total{outcome}`、`rag_stream_first_token_seconds`、`rag_stream_seconds`、`rag_streams_active`。
+
+**异步任务** 需要 `REDIS_URL`：
+
+```bash
+python -m src.worker --concurrency 2
+curl -X POST localhost:8000/api/v1/qa/rag/jobs -H "Idempotency-Key: client-key-0001" \
+     -H "Content-Type: application/json" -d '{"question":"肺炎有哪些症状"}'   # 202 + job_id
+curl localhost:8000/api/v1/qa/rag/jobs/<job_id>                               # queued | running | retrying | done | dead
+```
+
+```dotenv
+JOBS_MAX_ATTEMPTS=3
+JOBS_BACKOFF_SECONDS=2
+JOBS_VISIBILITY_SECONDS=60
+JOBS_RESULT_TTL_SECONDS=3600
+JOBS_MAX_QUEUE=200
+```
+
+- **幂等**：键由调用方与 `Idempotency-Key` 共同决定，原子写入。相同键、相同请求体返回同一任务（200）；相同键、不同请求体返回 409；不带键每次都是新任务。
+- **投递语义**：至少一次。worker 在模型调用后、确认前崩溃会导致任务重跑；本任务只读，重跑只多花 Token。`attempts` 记录投递次数，反复拖垮 worker 的任务在第 `JOBS_MAX_ATTEMPTS` 次之后不再执行，直接进入死信流 `{prefix}:jobs:dlq`。需要副作用的处理函数必须自带幂等键。
+- **重试**：处理函数抛出 `RetryableJobError`（上游 429/5xx/超时、并发闸门忙、索引暂不可用）时，任务进入延迟集合，延迟为 `JOBS_BACKOFF_SECONDS × 2^(n-1)` 并带 20% 抖动，上游给出 Retry-After 时以其为准。认证失败等致命错误不重试，直接进入死信；任务记录只保存错误类型，不保存异常文本。
+- **回收**：超过 `JOBS_VISIBILITY_SECONDS` 仍未确认的消息会被其他 worker 用 `XAUTOCLAIM` 接管。该值必须大于处理函数的 P99 耗时，否则存活但较慢的 worker 会和接管者重复处理。
+- **积压与隔离**：积压（stream 长度加延迟集合）达到上限时提交返回 503 与 `Retry-After`。任务按调用方隔离，他人的任务编号按不存在处理。
+- **边界**：这是 Redis Streams，不是 Kafka：没有分区并行、没有历史回放、没有恰好一次。Redis 不可用时接口返回 503，不会退化为会丢任务的进程内队列。
+
 ## 复核协议
 
 以下路径均带 `/api/v1` 前缀，建议使用 `/docs` 操作合成病例。

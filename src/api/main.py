@@ -17,6 +17,7 @@ from ..config.settings import get_settings
 from ..observability import metrics, new_request_id
 from ..security import auth_enabled, require_principal
 from ..services.image_router import ensure_samples
+from .job_routes import router as job_router
 from .qa_routes import router as qa_router
 from .routes import router
 
@@ -70,7 +71,7 @@ app = FastAPI(
         "WeaveFlow · 病历分析、规则校验与人工复核。WeaveSearch · 检索、引用问答与只读工具。"
         "研究原型，仅限合成示例，不用于诊疗。"
     ),
-    version="1.2.0",
+    version="1.4.0",
     docs_url="/docs",
     redoc_url="/redoc",
     lifespan=lifespan,
@@ -89,6 +90,7 @@ app.add_middleware(RequestIdMiddleware)
 
 app.include_router(router, prefix="/api/v1")
 app.include_router(qa_router, prefix="/api/v1")
+app.include_router(job_router, prefix="/api/v1")
 
 
 @app.get("/", include_in_schema=False)

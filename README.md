@@ -62,6 +62,9 @@ flowchart LR
 - **[会话](src/services/session.py)**：请求带 `session_id` 时保留最近几轮问答，按调用方哈希隔离，设 TTL，“它”类指代只在确定时继承上一轮疾病。
 - **[Redis 共享状态（可选）](src/services/kv.py)**：设置 `REDIS_URL` 后，限流窗口、答案缓存与会话在多副本间共享；不设置则保持单进程行为，Redis 故障时降级为进程内实现。答案缓存仅用于无历史的直接问答，键含索引、检索配置、提示词与模型版本。
 
+- **[SSE 流式问答](src/services/streaming.py)**：`POST /api/v1/qa/rag/stream` 依次返回 `meta`（证据编号）、`delta`（临时文本）和 `done`（校验后的结果）。引用校验需要完整答案，所以 `delta` 只是临时展示；校验失败时 `done` 带 `retract: true`，客户端应丢弃已显示文本。模型线程经有界队列向事件循环交付，客户端变慢会反压模型线程；客户端断开会关闭上游流并归还并发许可；空闲时发送心跳注释，整条流有时长上限。超过并发或限流在流开始前返回 429/503。仅支持直接问答，不支持断点续传。
+- **[异步任务队列](src/services/jobs.py)**：`POST /api/v1/qa/rag/jobs` 返回 202，`GET /api/v1/qa/rag/jobs/{id}` 轮询，`python -m src.worker` 消费。基于 Redis Streams 消费组：同一调用方的 `Idempotency-Key` 幂等（请求体不同返回 409）、至少一次投递、指数退避重试、超过次数进入死信流、`XAUTOCLAIM` 回收崩溃 worker 的任务、积压超限返回 503。没有 `REDIS_URL` 时拒绝服务，不会退化为会丢任务的内存队列。这不是 Kafka，不提供分区、回放或恰好一次。
+
 要启用 **BGE 中文语义检索与 Cross-Encoder 重排**，安装 `requirements-rag.txt`，在本地 `.env` 设 `RAG_BACKEND=fastembed`，再次执行 `python -m src.services.rag` 并重启服务。首次运行会下载模型，详情见[配置与 API](docs/guide.md)。原诊断节点使用独立小型症状映射，不会自动调用问答服务。
 
 ## 离线评测
@@ -84,9 +87,15 @@ python -m evals.clinical_eval
 ```bash
 python -m evals.backend_bench   # 设置 REDIS_URL 则连真实 Redis，否则用 fakeredis
 python -m evals.context_eval    # 需要完整知识库
+python -m evals.stream_bench    # 真实 uvicorn + 模拟上游模型
+python -m evals.vector_bench    # sqlite-vec 精确 KNN 的规模与延迟
 ```
 
 在本地真实 Redis 7 上，每分钟限 100、2 个副本各发 150 个请求：进程内限流放行 200，共享窗口放行 100；60 个请求（5 个不同问题）的模型调用由 60 次降至 5 次。上下文预算压到 400 时，口语查询的证据平均由 731.8 降至 384.9 估算 Token，19 条中目标疾病保留 5/6，压缩前为 6/6。数字不代表真实模型的延迟、成本或答案质量。
+
+流式基准的上游为模拟模型（首 token 前 0.3 秒，其后每 0.04 秒一段，完整生成约 1.5 秒）：单客户端首段文字可见 p50 为 472 ms，阻塞调用为 1511 ms；32 并发时 p95 为 555 ms 与 1610 ms；16 个客户端抢 4 个许可时 12 个在流开始前收到 503；4 路客户端读 2 段后断开，上游 5 路流全部被关闭，只生成了 29 段，跑完应为 150 段。这些数字衡量网关行为，不是真实供应商的速度。
+
+向量引擎基准（随机 512 维向量，k=40，本机单进程）：sqlite-vec 为精确扫描，8,800 条 p50 为 39 ms，5 万条 215 ms，10 万条 431 ms，延迟随条数线性增长，recall 与 numpy 暴力解一致为 1.0。当前知识库规模可用；到数万条以上需要换近似索引，本项目没有实现，也没有评测过 Milvus 或 Chroma。
 
 完整知识库的检索评测、运行配置和使用限制见[开发指南](docs/guide.md)。
 

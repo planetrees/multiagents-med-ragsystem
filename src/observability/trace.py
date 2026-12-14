@@ -163,6 +163,28 @@ class TracedLLM:
             trace.record_llm(node, (time.perf_counter() - t0) * 1000, ok=True, tokens_in=tin, tokens_out=tout)
         return response
 
+    def stream(self, messages, *args, **kwargs):
+        """Yield chunks unchanged; record one call (latency, last reported usage) when the stream ends.
+
+        A consumer that closes the generator early (client disconnect) is a cancellation, not a failure.
+        """
+        trace = current_trace.get()
+        node = _current_node.get()
+        t0 = time.perf_counter()
+        usage_chunk, failed = None, False
+        try:
+            for chunk in self._inner.stream(messages, *args, **kwargs):
+                if getattr(chunk, "usage_metadata", None):
+                    usage_chunk = chunk
+                yield chunk
+        except Exception:
+            failed = True
+            raise
+        finally:
+            if trace is not None:
+                tin, tout = _usage(usage_chunk)
+                trace.record_llm(node, (time.perf_counter() - t0) * 1000, ok=not failed, tokens_in=tin, tokens_out=tout)
+
     def bind_tools(self, tools, **kwargs):
         # LangChain returns a new Runnable; keep tool-selection calls in the same trace.
         return TracedLLM(self._inner.bind_tools(tools, **kwargs))

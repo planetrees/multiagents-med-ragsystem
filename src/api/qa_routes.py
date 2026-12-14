@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -13,10 +14,11 @@ from typing import Literal
 import openai
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from ..agents.context import ContextBudget, strip_citations
-from ..agents.evidence_agent import PROMPT_VERSION, answer_question
+from ..agents.evidence_agent import PROMPT_VERSION, answer_question, finish_direct, prepare_direct
 from ..config.llm import get_chat_model
 from ..config.llm_errors import classify_llm_error, failure_reason, retry_after_seconds
 from ..config.settings import get_settings
@@ -28,8 +30,10 @@ from ..services.kv import get_kv
 from ..services.session import SESSION_ID, SessionStore, resolve_reference
 from ..services.medical_kg import get_medical_kg, reload_medical_kg
 from ..services.rag import IndexUnavailable, retrieve
+from ..services.streaming import sse, stream_answer
 from .limiter import Busy
 from .routes import get_gate
+from .sse import Lease, SSEResponse
 
 logger = structlog.get_logger(__name__)
 
@@ -258,6 +262,107 @@ def generate_answer(req: RagRequest, request: Request, principal: str = Depends(
                 "disclaimer": "仅用于知识检索演示，引用编号校验不代表医学事实已核实。"}
     finally:
         current_trace.reset(token)
+
+
+class StreamRequest(KnowledgeRequest):
+    session_id: str | None = Field(default=None, pattern=SESSION_ID.pattern)
+
+
+def _stream_error(exc: BaseException) -> dict:
+    if isinstance(exc, openai.APIError):
+        return {"reason": failure_reason(exc), "retryable": classify_llm_error(exc) != "fatal"}
+    return {"reason": "generation_failed", "retryable": False}
+
+
+def _single_frame_stream(meta: dict, result: dict):
+    async def frames():
+        yield sse("meta", meta)
+        yield sse("done", {**result, "retract": False})
+    return frames()
+
+
+@router.post("/qa/rag/stream")
+async def stream_rag_answer(req: StreamRequest, request: Request, principal: str = Depends(require_principal)):
+    """Direct RAG over SSE: `meta` (evidence ids) → `delta`* (provisional text) → `done` (validated) | `error`.
+
+    Failures before the first byte are normal HTTP errors (429/503). A cache hit or a refusal needs no
+    model call and is answered with `meta` + `done` only, without taking a concurrency permit.
+    """
+    _admit(principal, "rag_stream")
+    settings = get_settings()
+    if not settings.openai_api_key:
+        raise HTTPException(503, "未配置支持生成的服务端模型")
+    kg = _kg_or_503()
+    trace = RequestTrace(request.state.request_id)
+    current_trace.set(trace)  # one task per request: no reset needed, and the model thread copies it
+    kv = get_kv()
+    sessions = SessionStore(kv, settings.redis_prefix, settings.session_ttl_seconds, settings.session_max_turns)
+    budget = ContextBudget(settings.context_token_budget, settings.context_item_tokens)
+    extras = {"mode": "direct", "disclaimer": "仅用于知识检索演示，引用编号校验不代表医学事实已核实。"}
+
+    def prepare():
+        turns = sessions.load(principal, req.session_id) if req.session_id else []
+        question, carried = resolve_reference(req.question, turns, kg.find_disease)
+        key = None
+        if not turns:  # same rule as /qa/rag: an answer that used history is not a function of the question
+            key = cache_key(settings.redis_prefix, index_version=kg.index_version,
+                            retrieval=retrieval_fingerprint(settings), prompt_version=PROMPT_VERSION,
+                            model=settings.openai_model, question=question)
+            raw = kv.get(key)
+            if raw:
+                metrics.inc("rag_cache_total", outcome="hit")
+                return {"hit": json.loads(raw), "question": question, "carried": carried, "turns": turns}
+        messages, evidence, refusal = prepare_direct(kg, question, turns, budget)
+        return {"messages": messages, "evidence": evidence, "refusal": refusal, "key": key,
+                "question": question, "carried": carried, "turns": turns}
+
+    with _rag_errors():
+        plan = await run_in_threadpool(prepare)
+    session = {"turns_used": len(plan["turns"]),
+               "resolved_question": plan["question"] if plan["carried"] else None}
+    meta = {"request_id": request.state.request_id, "evidence": [
+        {"id": e["id"], "source": e["source"]} for e in plan.get("evidence", {}).values()]}
+
+    immediate = plan.get("hit") or plan.get("refusal")
+    if immediate:
+        cache = "hit" if plan.get("hit") else "bypass"
+        metrics.inc("qa_requests_total", route="rag_stream",
+                    outcome="answered" if immediate["answerable"] else "refused")
+        result = {**immediate, "context": immediate.get("context") or budget.manifest(), **extras,
+                  "cache": cache, "session": session, "trace": trace.summary()}
+        if plan.get("hit"):
+            meta["evidence"] = [{"id": c["id"], "source": c["source"]} for c in immediate["citations"]]
+        return SSEResponse(_single_frame_stream(meta, result), on_close=lambda: None)
+
+    gate = get_gate()
+    with _rag_errors():
+        lease = await Lease.acquire(gate)
+    try:
+        def finalize(text: str) -> dict:
+            result = {**finish_direct(text, plan["evidence"]), "context": budget.manifest()}
+            if plan["key"] and result["answerable"] and result["citations"]:
+                kv.setex(plan["key"], settings.rag_cache_ttl_seconds, json.dumps(result, ensure_ascii=False))
+            if req.session_id and result["answerable"]:
+                sessions.append(principal, req.session_id, {
+                    "q": req.question, "a": strip_citations(result["answer"]),
+                    "entity": _entity_of(kg, plan["question"], result)})
+            if trace.llm_totals()["calls"]:
+                gate.on_success()
+            metrics.inc("qa_requests_total", route="rag_stream",
+                        outcome="answered" if result["answerable"] else "refused")
+            metrics.inc("rag_cache_total", outcome="miss" if plan["key"] else "bypass")
+            trace.note("context", result["context"])
+            return {**result, **extras, "cache": "miss" if plan["key"] else "bypass",
+                    "session": session, "trace": trace.summary()}
+
+        frames = stream_answer(
+            get_chat_model(temperature=0.0), plan["messages"], finalize=finalize,
+            describe_error=_stream_error, meta=meta, max_seconds=settings.stream_max_seconds,
+            heartbeat=settings.stream_heartbeat_seconds, queue_chunks=settings.stream_queue_chunks)
+        return SSEResponse(frames, on_close=lease.release)
+    except BaseException:
+        lease.release()
+        raise
 
 
 @router.post("/qa/retrieve")

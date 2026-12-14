@@ -14,5 +14,7 @@ data/*
 src/api/static/samples/
 evals/results/*
 !evals/results/clinical_eval.md
+!evals/results/stream_bench.md
+!evals/results/vector_bench.md
 .idea/
 .vscode/

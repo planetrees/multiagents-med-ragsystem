@@ -6,7 +6,7 @@ import json
 import re
 from typing import Annotated
 
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 import hashlib
@@ -120,19 +120,39 @@ def _answer_question(kg, question, llm, *, agentic=False, turns=(), budget=None)
     return {**result, "context": budget.manifest()}
 
 
-def _generate(kg, question, llm, agentic, turns, budget):
-    """Direct RAG uses one generation. Agentic mode permits two tool turns plus synthesis."""
-    history, evidence = [], {}
+def prepare_direct(kg, question, turns, budget):
+    """Direct-mode prompt assembly, shared by the blocking and the streaming path.
+
+    Returns ``(messages, evidence, None)`` or ``(None, {}, refusal)`` when nothing was retrieved.
+    """
+    evidence = {}
     messages = [SystemMessage(content=PROMPT), HumanMessage(content=question)]
     if turns:
         messages.append(HumanMessage(content=data_block("HISTORY_DATA", budget.fit_history(turns))))
+    batch = _register(evidence, budget.admit(_search(kg, question, 4)))
+    if not evidence:
+        return None, {}, _refuse("no_evidence", [])
+    messages.append(HumanMessage(content=data_block("EVIDENCE_DATA", batch)))
+    return messages, evidence, None
+
+
+def finish_direct(text, evidence):
+    """Validate a complete model output exactly like the blocking path (JSON schema + citation check)."""
+    return _finish(AIMessage(content=text), evidence, [])
+
+
+def _generate(kg, question, llm, agentic, turns, budget):
+    """Direct RAG uses one generation. Agentic mode permits two tool turns plus synthesis."""
+    history, evidence = [], {}
     if not agentic:
-        batch = _register(evidence, budget.admit(_search(kg, question, 4)))
-        if not evidence:
-            return _refuse("no_evidence", history)
-        messages.append(HumanMessage(content=data_block("EVIDENCE_DATA", batch)))
+        messages, evidence, refusal = prepare_direct(kg, question, turns, budget)
+        if refusal:
+            return refusal
         return _finish(llm.invoke(messages), evidence, history)
 
+    messages = [SystemMessage(content=PROMPT), HumanMessage(content=question)]
+    if turns:
+        messages.append(HumanMessage(content=data_block("HISTORY_DATA", budget.fit_history(turns))))
     bound = llm.bind_tools(list(TOOLS.values()))
     seen_ids, seen_calls = set(), set()
     for _ in range(MAX_ROUNDS):

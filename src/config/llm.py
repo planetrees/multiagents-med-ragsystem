@@ -27,6 +27,8 @@ def get_chat_model(temperature: float = 0.1) -> TracedLLM:
         # sees every HTTP response (incl. 429s the SDK retries) for adaptive concurrency
         "http_client": build_http_client(),
     }
+    if settings.llm_stream_usage:
+        kwargs["stream_usage"] = True  # opt-in: some OpenAI-compatible gateways reject stream_options
     if settings.openai_base_url:
         kwargs["base_url"] = settings.openai_base_url
     return TracedLLM(ChatOpenAI(**kwargs))
