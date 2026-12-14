@@ -53,7 +53,28 @@ FastEmbed 在本地 CPU 执行推理。首次建库下载双编码器，首次�
 - `MEDICAL_KG_JSON`：自备且有使用权的 UTF-8 JSONL 文件。字段见 [kg_demo.jsonl](../data/kg_demo.jsonl)，每行一条记录。未随发布包分发完整 OpenKG 数据。
 - `CHECKPOINT_DB`：例如 `review.sqlite3`。未设置时仅用内存。SQLite 模式在启动时清理过期任务，`CHECKPOINT_TTL_SECONDS` 默认 86400。数据库可能包含完整输入，请勿公开。
 
-`/health/live` 检查进程；`/health/ready` 区分流程可用性、索引、模型配置和鉴权。离线运行时 `degraded` 并不代表检索不可用。`/metrics` 提供 Prometheus 文本指标。并发限制、审批锁和限流均按单进程设计。
+`/health/live` 检查进程；`/health/ready` 区分流程可用性、索引、模型配置、鉴权和 Redis 状态。离线运行时 `degraded` 并不代表检索不可用。`/metrics` 提供 Prometheus 文本指标。并发限制和审批锁按单进程设计；限流、答案缓存和会话在配置 `REDIS_URL` 后可跨进程共享。
+
+## Redis、缓存与上下文预算
+
+安装可选依赖 `python -m pip install -r requirements-redis.txt` 并在 `.env` 设置：
+
+```dotenv
+REDIS_URL=redis://127.0.0.1:6379/0
+REDIS_PREFIX=medweave
+REDIS_TIMEOUT=0.25
+RAG_CACHE_TTL_SECONDS=3600
+SESSION_TTL_SECONDS=1800
+SESSION_MAX_TURNS=4
+CONTEXT_TOKEN_BUDGET=1800
+CONTEXT_ITEM_TOKENS=420
+```
+
+- **限流**：Redis ZSET 加 Lua 脚本，原子完成清理、计数与写入，时间取 Redis 服务端。超时后熔断并退回进程内限流，不会放开限制；`redis_fallback_total` 记录降级。
+- **答案缓存**：仅 `/qa/rag` 的 `direct` 模式且无历史时启用，响应体含缓存状态（`hit`、`coalesced`、`miss`、`bypass`）。键由索引版本、检索配置、提示词版本、模型名与规范化问题决定；只缓存有引用且通过校验的答案。热点问题用 `SET NX PX` 保证一次只计算一次，其余请求等待结果，等待超时则自行计算。
+- **会话**：请求体加 `session_id`（8 到 64 位字母、数字、下划线或连字符）。会话键含调用方哈希，只存问题、答案与疾病名，不存证据原文。读取后追加不是原子操作，同一会话并发请求可能丢轮；Redis 不可用时内存兜底按进程各自保存。
+- **上下文预算**：Token 为估算值。预算不足时先保留最新历史与最相关证据，响应的 `context` 字段给出保留、截断、丢弃情况。预算越小越省，但可能丢掉目标证据。
+- **本地验证**：`MEDWEAVE_TEST_REDIS_URL=redis://127.0.0.1:6390/0 python -m pytest tests/test_redis_live.py -q`，可用 `docker run -d --name medweave-redis-test -p 6390:6379 redis:7-alpine` 启动测试实例。未设置该变量时这些用例跳过，其余用例使用 fakeredis。
 
 ## 复核协议
 

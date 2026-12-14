@@ -1,0 +1,3 @@
+-r requirements.txt
+# Optional shared state: multi-replica rate limit, answer cache and chat sessions (REDIS_URL).
+redis>=5.0,<7

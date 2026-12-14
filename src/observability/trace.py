@@ -50,8 +50,13 @@ class RequestTrace:
         self._lock = threading.Lock()
         self.spans: list[dict] = []
         self._llm: dict[str, dict] = {}  # node -> {calls, errors, ms, in, out}
+        self.notes: dict[str, object] = {}  # counts and flags only, e.g. the context-budget manifest
 
     # ---- recording ----
+    def note(self, key: str, value) -> None:
+        with self._lock:
+            self.notes[key] = value
+
     def now_ms(self) -> float:
         return (time.perf_counter() - self._t0) * 1000
 
@@ -90,11 +95,14 @@ class RequestTrace:
                     "llm_calls": agg.get("calls", 0),
                     "llm_ms": round(agg.get("ms", 0.0), 2),
                 })
+        with self._lock:
+            notes = dict(self.notes)
         return {
             "request_id": self.request_id,
             "total_ms": round(self.now_ms(), 2),
             "llm": self.llm_totals(),
             "spans": spans,
+            **({"notes": notes} if notes else {}),
         }
 
 

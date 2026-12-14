@@ -152,6 +152,13 @@ def readiness():
 
     components["security"] = {"ok": auth_enabled(), "auth_enabled": auth_enabled()}
 
+    from ..services.kv import get_kv
+
+    kv = get_kv()
+    # Unconfigured Redis is a valid single-replica setup. Configured but unreachable is degraded:
+    # limits and cache still work per process, but replicas no longer share them.
+    components["redis"] = {"ok": kv.ping(), "configured": bool(settings.redis_url), "backend": kv.backend}
+
     optional_ok = all(c["ok"] for name, c in components.items() if name != "pipeline")
     status = "ready" if critical_ok and optional_ok else ("degraded" if critical_ok else "not_ready")
     return JSONResponse(status_code=200 if critical_ok else 503, content={"status": status, "components": components})

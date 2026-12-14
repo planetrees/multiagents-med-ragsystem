@@ -187,7 +187,7 @@ def client(monkeypatch):
     kg = MedicalKG.load(FIXTURE)
     monkeypatch.setattr(qa, "get_medical_kg", lambda: kg)
     monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(api_keys=""))
-    monkeypatch.setattr(qa, "get_settings", lambda: SimpleNamespace(qa_rate_limit_per_min=3))
+    monkeypatch.setattr(qa, "get_settings", lambda: SimpleNamespace(qa_rate_limit_per_min=3, redis_url=""))
     qa.reset_limiter()
     metrics.reset()
     yield TestClient(main_mod.app)

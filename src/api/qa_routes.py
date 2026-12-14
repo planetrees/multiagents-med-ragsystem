@@ -15,13 +15,17 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from ..agents.evidence_agent import answer_question
+from ..agents.context import ContextBudget, strip_citations
+from ..agents.evidence_agent import PROMPT_VERSION, answer_question
 from ..config.llm import get_chat_model
 from ..config.llm_errors import classify_llm_error, failure_reason, retry_after_seconds
 from ..config.settings import get_settings
 from ..observability import RequestTrace, current_trace, metrics
-from ..security import SlidingWindowLimiter, auth_enabled, require_principal
+from ..security import RedisSlidingWindowLimiter, SlidingWindowLimiter, auth_enabled, require_principal
 from ..services.image_router import classify_png, ensure_samples, load_sample
+from ..services.answer_cache import cache_key, get_or_compute, retrieval_fingerprint
+from ..services.kv import get_kv
+from ..services.session import SESSION_ID, SessionStore, resolve_reference
 from ..services.medical_kg import get_medical_kg, reload_medical_kg
 from ..services.rag import IndexUnavailable, retrieve
 from .limiter import Busy
@@ -33,13 +37,18 @@ router = APIRouter(tags=["Merged QA"])
 
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 
-_limiter: SlidingWindowLimiter | None = None
+_limiter: SlidingWindowLimiter | RedisSlidingWindowLimiter | None = None
 
 
-def _get_limiter() -> SlidingWindowLimiter:
+def _get_limiter():
     global _limiter
     if _limiter is None:
-        _limiter = SlidingWindowLimiter(get_settings().qa_rate_limit_per_min, 60.0)
+        settings = get_settings()
+        if settings.redis_url:
+            _limiter = RedisSlidingWindowLimiter(get_kv(), settings.qa_rate_limit_per_min, 60.0,
+                                                 settings.redis_prefix)
+        else:
+            _limiter = SlidingWindowLimiter(settings.qa_rate_limit_per_min, 60.0)
     return _limiter
 
 
@@ -180,26 +189,72 @@ def _rag_errors():
 
 class RagRequest(KnowledgeRequest):
     mode: Literal["direct", "agent"] = "direct"
+    session_id: str | None = Field(default=None, pattern=SESSION_ID.pattern,
+                                   description="Optional client-chosen id for follow-up questions")
+
+
+def _entity_of(kg, question: str, result: dict) -> str:
+    """The disease a turn was about: named in the question, else the top cited record."""
+    named = kg.find_disease(question)
+    if named:
+        return named
+    for citation in result["citations"]:
+        disease = citation["source"].get("disease")
+        if disease:
+            return disease
+    return ""
 
 
 @router.post("/qa/rag")
 def generate_answer(req: RagRequest, request: Request, principal: str = Depends(require_principal)):
     """Direct: retrieve then generate. Agent: model chooses read-only tools."""
     _admit(principal, "rag")
-    if not get_settings().openai_api_key:
+    settings = get_settings()
+    if not settings.openai_api_key:
         raise HTTPException(503, "未配置支持生成的服务端模型")
     kg = _kg_or_503()
     trace = RequestTrace(request.state.request_id)
     token = current_trace.set(trace)
     try:
+        kv = get_kv()
+        sessions = SessionStore(kv, settings.redis_prefix, settings.session_ttl_seconds,
+                                settings.session_max_turns)
+        turns = sessions.load(principal, req.session_id) if req.session_id else []
+        question, carried = resolve_reference(req.question, turns, kg.find_disease)
         gate = get_gate()
-        with _rag_errors(), gate.slot():
-            result = answer_question(kg, req.question, get_chat_model(temperature=0.0),
-                                     agentic=req.mode == "agent")
-            if trace.llm_totals()["calls"]:
-                gate.on_success()
+
+        def compute() -> dict:
+            budget = ContextBudget(settings.context_token_budget, settings.context_item_tokens)
+            with _rag_errors(), gate.slot():
+                result = answer_question(kg, question, get_chat_model(temperature=0.0),
+                                         agentic=req.mode == "agent",
+                                         turns=turns, budget=budget)
+                if trace.llm_totals()["calls"]:
+                    gate.on_success()
+            return result
+
+        # Agent answers depend on model-chosen tools, and an answer that used history depends on
+        # that history; neither is a pure function of the question, so neither is cached.
+        if req.mode == "direct" and not turns:
+            key = cache_key(settings.redis_prefix, index_version=kg.index_version,
+                            retrieval=retrieval_fingerprint(settings), prompt_version=PROMPT_VERSION,
+                            model=settings.openai_model, question=question)
+            result, cache = get_or_compute(
+                kv, key, compute, ttl=settings.rag_cache_ttl_seconds, wait=settings.rag_flight_wait_seconds,
+                cacheable=lambda r: bool(r["answerable"] and r["citations"]))
+        else:
+            result, cache = compute(), "bypass"
+            metrics.inc("rag_cache_total", outcome="bypass")
+        if req.session_id and result["answerable"]:
+            sessions.append(principal, req.session_id, {
+                "q": req.question, "a": strip_citations(result["answer"]),
+                "entity": _entity_of(kg, question, result)})
+        trace.note("context", result["context"])
+        trace.note("cache", cache)
         metrics.inc("qa_requests_total", route="rag", outcome="answered" if result["answerable"] else "refused")
-        return {**result, "mode": req.mode, "trace": trace.summary(),
+        return {**result, "mode": req.mode, "cache": cache,
+                "session": {"turns_used": len(turns), "resolved_question": question if carried else None},
+                "trace": trace.summary(),
                 "disclaimer": "仅用于知识检索演示，引用编号校验不代表医学事实已核实。"}
     finally:
         current_trace.reset(token)

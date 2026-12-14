@@ -52,9 +52,21 @@ class Settings(BaseSettings):
     rag_rerank_model: str = "BAAI/bge-reranker-base"
     rag_rerank_enabled: bool = True
 
-    # Redis
-    redis_host: str = "localhost"
-    redis_port: int = 6379
+    # Optional Redis for multi-replica rate limiting, answer cache and chat sessions.
+    # Empty = in-process equivalents (single replica, lost on restart).
+    redis_url: str = ""
+    redis_prefix: str = "medweave"
+    redis_timeout: float = 0.25            # connect/read timeout; a slow Redis must not stall requests
+    redis_retry_after: float = 15.0        # seconds to skip Redis after a failure before probing again
+    # Direct RAG answers are cached only when every citation validated.
+    rag_cache_ttl_seconds: int = 3600
+    rag_flight_wait_seconds: float = 8.0   # followers wait this long for the leader before computing
+    # Chat sessions keep question/answer text for context, so retention is short and bounded.
+    session_ttl_seconds: int = 1800
+    session_max_turns: int = 4
+    # Estimated prompt tokens (see agents/context.py) available for history + evidence.
+    context_token_budget: int = 1800
+    context_item_tokens: int = 420
 
     # FHIR
     fhir_server_url: str = "http://localhost:8080/fhir"
